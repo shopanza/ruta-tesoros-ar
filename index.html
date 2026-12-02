@@ -72,10 +72,11 @@
 
     <div class="mapa-ilustrado">
       <svg width="100%" height="100%" style="position:absolute; inset:0; pointer-events:none;">
-        <path d="M 80 120 Q 180 200 260 280" stroke="#7a4b21" stroke-width="3" stroke-dasharray="8,8" fill="none"/>
+        <path d="M 80 120 Q 180 200 260 280 L 160 360" stroke="#7a4b21" stroke-width="3" stroke-dasharray="8,8" fill="none"/>
       </svg>
-      <button class="pin activo" style="top: 30%; left: 28%;" onclick="seleccionarLugar(1)">1</button>
-      <button class="pin" style="top: 68%; left: 70%;" onclick="seleccionarLugar(2)">2</button>
+      <button class="pin activo" style="top: 26%; left: 24%;" onclick="seleccionarLugar(1)">1</button>
+      <button class="pin" style="top: 58%; left: 72%;" onclick="seleccionarLugar(2)">2</button>
+      <button class="pin" style="top: 82%; left: 42%;" onclick="seleccionarLugar(3)">3</button>
     </div>
 
     <div class="panel-info">
@@ -101,8 +102,10 @@
   <!-- ESCENA WEBAR -->
   <a-scene embedded arjs="sourceType: webcam; debugUIEnabled: false;" vr-mode-ui="enabled: false">
     <a-marker preset="hiro" id="marcador-hiro" detector-distancia>
-      <!-- Contenedor donde se apilan las capas (slices) del objeto seleccionado -->
+      <!-- Contenedor para objetos en marcador horizontal (Puntos 1 y 2) -->
       <a-entity id="stack-objeto" position="0 0 0" scale="0.85 0.85 0.85"></a-entity>
+      <!-- Contenedor para el Pájaro Carpintero en marcador VERTICAL pegado a un tronco (Punto 3) -->
+      <a-entity id="stack-carpintero" position="0 0 0.08" rotation="-90 0 0" scale="0.95 0.95 0.95" visible="false"></a-entity>
       <!-- Haz de luz giratorio (solo visible para el Faro en Lugar 1) -->
       <a-entity id="haz-faro" position="0 1.02 0"></a-entity>
     </a-marker>
@@ -124,6 +127,13 @@
         coords: "-42.1450,-73.4800",
         lejos: "🎈 Globo detectado en el cielo del marcador. Acércate para verlo en detalle.",
         cerca: "🎈 <strong>Hot Air Balloon</strong> — Canasta de mimbre, tensores y envolvente a franjas en capas."
+      },
+      3: {
+        titulo: "3. Sendero del Tronco Viejo (Quemchi)",
+        desc: "Marcador pegado en VERTICAL sobre el tronco del sendero.",
+        coords: "-42.1480,-73.4710",
+        lejos: "🪵 Se escucha un golpeteo en la madera... Acércate al tronco para verlo.",
+        cerca: "🪶 <strong>Carpintero de Cabeza Roja</strong> — Posado sobre el tronco con su cresta escarlata."
       }
     };
 
@@ -213,6 +223,18 @@
       }
       cone(cx, cy, z0, z1, rBase, color) {
         return this.cylinder(cx, cy, z0, z1, rBase, 0.2, color);
+      }
+      sphere(cx, cy, cz, rx, ry, rz, color) {
+        const bx = Math.ceil(rx + 1), by = Math.ceil(ry + 1), bz = Math.ceil(rz + 1);
+        for (let dz = -bz; dz <= bz; dz++) {
+          for (let dy = -by; dy <= by; dy++) {
+            for (let dx = -bx; dx <= bx; dx++) {
+              const nx = dx / rx, ny = dy / ry, nz = dz / rz;
+              if (nx * nx + ny * ny + nz * nz <= 1.0) this.set(cx + dx, cy + dy, cz + dz, color);
+            }
+          }
+        }
+        return this;
       }
       torus(cx, cy, cz, majorR, minorR, color) {
         const bound = Math.ceil(majorR + minorR + 1), bZ = Math.ceil(minorR + 1);
@@ -308,17 +330,14 @@
       const m = new VoxelModel(32, 32, 38);
       const cx = 15.5, cy = 15.5;
 
-      // Canasta de mimbre
       m.box(12, 12, 1, 19, 19, 6, 10);
       m.carve((x, y, z) => x >= 13 && x <= 18 && y >= 13 && y <= 18 && z >= 3 && z <= 6);
       m.dither(10, 9, 0.25);
 
-      // 4 cables de sujeción
       for (const [rx, ry] of [[12, 12], [19, 12], [12, 19], [19, 19]]) {
         m.box(rx, ry, 7, rx, ry, 13, 3);
       }
 
-      // Envolvente a franjas
       for (let z = 13; z <= 36; z++) {
         const t = (z - 13) / 23;
         const radius = t < 0.55
@@ -344,6 +363,43 @@
       return m;
     }
 
+    // Pájaro carpintero de cabeza roja posado en un tronco vertical
+    function crearModeloCarpintero() {
+      const m = new VoxelModel(28, 28, 34);
+
+      // Tronco vertical de apoyo en la parte trasera (+Y)
+      m.cylinder(14, 21, 0, 33, 6.5, 6.0, 9);
+      m.dither(9, 10, 0.25);
+
+      // Cola rígida apoyada contra el tronco
+      m.box(12, 15, 2, 16, 17, 11, 3);
+
+      // Cuerpo oscuro del carpintero
+      m.sphere(14, 13, 13, 4.2, 4.5, 6.5, 3);
+      // Pequeña mancha blanca en el ala
+      m.box(10, 12, 12, 10, 14, 15, 1);
+      m.box(18, 12, 12, 18, 14, 15, 1);
+
+      // Cabeza y cresta roja característica
+      m.sphere(14, 11, 22, 3.6, 3.8, 4.0, 3);
+      m.box(12, 9, 24, 16, 14, 28, 2); // Cresta roja superior
+      m.set(14, 8, 27, 2);
+
+      // Ojo claro/amarillo
+      m.set(11, 8, 22, 6);
+      m.set(17, 8, 22, 6);
+
+      // Pico robusto apuntando hacia el tronco (-Y / hacia adelante según vista)
+      m.box(13, 5, 21, 15, 8, 23, 5);
+      m.box(13.5, 3, 21.5, 14.5, 5, 22.5, 3);
+
+      // Patas aferradas al tronco
+      m.box(12, 14, 8, 12, 16, 9, 3);
+      m.box(16, 14, 8, 16, 16, 9, 3);
+
+      return m;
+    }
+
     function asegurarHazFaro() {
       if (hazInicializado) return;
       hazInicializado = true;
@@ -362,21 +418,11 @@
       hazEntity.setAttribute('animation', 'property: rotation; to: 0 360 0; loop: true; dur: 4000; easing: linear');
     }
 
-    function renderizarObjetoSeleccionado() {
-      asegurarHazFaro();
-      const hazEntity = document.getElementById('haz-faro');
-      hazEntity.setAttribute('visible', lugarActual === 1);
-
-      if (objetoRenderizado === lugarActual) return;
-      objetoRenderizado = lugarActual;
-
-      const container = document.getElementById('stack-objeto');
+    function llenarContenedorConModelo(containerId, modelo, sliceStep) {
+      const container = document.getElementById(containerId);
       while (container.object3D.children.length > 0) {
         container.object3D.remove(container.object3D.children[0]);
       }
-
-      const modelo = lugarActual === 1 ? crearModeloFaro() : crearModeloGlobo();
-      const sliceStep = 0.032;
 
       for (let z = 0; z < modelo.sz; z++) {
         const sliceCanvas = modelo.sliceToCanvas(z);
@@ -395,6 +441,28 @@
         mesh.rotation.x = -Math.PI / 2;
         mesh.position.y = z * sliceStep;
         container.object3D.add(mesh);
+      }
+    }
+
+    function renderizarObjetoSeleccionado() {
+      asegurarHazFaro();
+      const hazEntity = document.getElementById('haz-faro');
+      const stackHorizontal = document.getElementById('stack-objeto');
+      const stackCarpintero = document.getElementById('stack-carpintero');
+
+      const esCarpintero = lugarActual === 3;
+      hazEntity.setAttribute('visible', lugarActual === 1);
+      stackHorizontal.setAttribute('visible', !esCarpintero);
+      stackCarpintero.setAttribute('visible', esCarpintero);
+
+      if (objetoRenderizado === lugarActual) return;
+      objetoRenderizado = lugarActual;
+
+      if (esCarpintero) {
+        llenarContenedorConModelo('stack-carpintero', crearModeloCarpintero(), 0.028);
+      } else {
+        const modelo = lugarActual === 1 ? crearModeloFaro() : crearModeloGlobo();
+        llenarContenedorConModelo('stack-objeto', modelo, 0.032);
       }
     }
 
