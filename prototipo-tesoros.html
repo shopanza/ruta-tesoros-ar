@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Prototipo Tesoros - Sprite Stack WebAR</title>
+  <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+  <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar.js"></script>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; }
+
+    /* Vista 1: Mapa del Tesoro */
+    #vista-mapa {
+      position: fixed; inset: 0; z-index: 20;
+      background: #f4e4bc; color: #3b2818;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: 20px; box-sizing: border-box;
+      border: 8px solid #8b5a2b;
+    }
+    .mapa-ilustrado {
+      width: 100%; max-width: 400px; height: 55vh;
+      background: radial-gradient(circle, #e8d098 60%, #c9a66b 100%);
+      border: 3px dashed #7a4b21; border-radius: 12px;
+      position: relative; box-shadow: inset 0 0 20px rgba(0,0,0,0.15);
+    }
+    .pin {
+      position: absolute; transform: translate(-50%, -50%);
+      background: #c0392b; color: white; border: 2px solid #fff;
+      border-radius: 50%; width: 38px; height: 38px;
+      font-weight: bold; cursor: pointer; box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    }
+    .pin.activo { background: #27ae60; transform: translate(-50%, -50%) scale(1.15); }
+    .panel-info {
+      width: 100%; max-width: 400px; background: #fff9eb;
+      padding: 15px; border-radius: 10px; border: 2px solid #8b5a2b;
+      text-align: center;
+    }
+    .btn {
+      display: inline-block; margin: 5px; padding: 10px 14px;
+      border: none; border-radius: 8px; font-weight: bold; cursor: pointer;
+      text-decoration: none; font-size: 14px;
+    }
+    .btn-maps { background: #2980b9; color: white; }
+    .btn-ar { background: #27ae60; color: white; }
+
+    /* HUD sobre la cámara AR */
+    #hud-ar {
+      position: fixed; inset: 0; z-index: 10; pointer-events: none;
+      display: none; flex-direction: column; justify-content: space-between; padding: 16px;
+    }
+    .hud-top {
+      background: rgba(20, 20, 20, 0.78); color: #fff;
+      padding: 10px 14px; border-radius: 8px; font-size: 14px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .hud-bottom {
+      background: rgba(244, 228, 188, 0.94); color: #2c1e12;
+      padding: 14px; border-radius: 10px; border: 2px solid #8b5a2b;
+      text-align: center; pointer-events: auto;
+    }
+    .btn-volver {
+      pointer-events: auto; background: #c0392b; color: white;
+      border: none; padding: 6px 12px; border-radius: 6px; font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- VISTA 1: MAPA DEL TESORO -->
+  <div id="vista-mapa">
+    <h2 style="margin:0;">🗺️ Ruta de los Tesoros</h2>
+
+    <div class="mapa-ilustrado">
+      <svg width="100%" height="100%" style="position:absolute; inset:0; pointer-events:none;">
+        <path d="M 80 120 Q 180 200 260 280 L 160 360" stroke="#7a4b21" stroke-width="3" stroke-dasharray="8,8" fill="none"/>
+      </svg>
+      <button class="pin activo" style="top: 26%; left: 24%;" onclick="seleccionarLugar(1)">1</button>
+      <button class="pin" style="top: 58%; left: 72%;" onclick="seleccionarLugar(2)">2</button>
+      <button class="pin" style="top: 82%; left: 42%;" onclick="seleccionarLugar(3)">3</button>
+    </div>
+
+    <div class="panel-info">
+      <h3 id="lugar-titulo" style="margin:0 0 6px 0;">1. Punta del Faro (Café con Wi-Fi)</h3>
+      <p id="lugar-desc" style="margin:0 0 10px 0; font-size:14px;">Busca el marcador Hiro en la mesa de la terraza.</p>
+      <a id="link-maps" class="btn btn-maps" href="https://www.google.com/maps/search/?api=1&query=-42.1425,-73.4750" target="_blank">📍 Ir con Maps</a>
+      <button class="btn btn-ar" onclick="iniciarAR()">📷 Buscar Tesoro (AR)</button>
+    </div>
+  </div>
+
+  <!-- HUD DE REALIDAD AUMENTADA -->
+  <div id="hud-ar">
+    <div class="hud-top">
+      <span id="estado-distancia">Apunta al marcador Hiro...</span>
+      <button class="btn-volver" onclick="volverMapa()">✖ Mapa</button>
+    </div>
+    <div class="hud-bottom" id="tarjeta-historia">
+      <strong>🔍 Buscando marcador...</strong>
+      <p style="margin:5px 0 0 0; font-size:13px;">Acércate o aléjate para probar la distancia.</p>
+    </div>
+  </div>
+
+  <!-- ESCENA WEBAR -->
+  <a-scene embedded arjs="sourceType: webcam; debugUIEnabled: false;" vr-mode-ui="enabled: false">
+    <a-marker preset="hiro" id="marcador-hiro" detector-distancia>
+      <!-- Contenedor para objetos en marcador horizontal (Puntos 1 y 2) -->
+      <a-entity id="stack-objeto" position="0 0 0" scale="0.85 0.85 0.85"></a-entity>
+      <!-- Contenedor para el Pájaro Carpintero en marcador VERTICAL (Punto 3): tronco + cuerpo (quieto) -->
+      <a-entity id="stack-carpintero" position="0 0 0" scale="0.95 0.95 0.95" visible="false"></a-entity>
+      <!-- Cabeza del carpintero: pila aparte para animar el picoteo -->
+      <a-entity id="stack-cabeza" position="0 0.002 0" scale="0.95 0.95 0.95" visible="false" picoteo></a-entity>
+      <!-- Haz de luz giratorio (solo visible para el Faro en Lugar 1) -->
+      <a-entity id="haz-faro" position="0 1.02 0"></a-entity>
+    </a-marker>
+    <a-entity camera></a-entity>
+  </a-scene>
+
+  <script>
+    const lugares = {
+      1: {
+        titulo: "1. Punta del Faro (Café con Wi-Fi)",
+        desc: "Busca el marcador Hiro en la mesa de la terraza.",
+        coords: "-42.1425,-73.4750",
+        lejos: "📡 Faro detectado a distancia. Acércate para inspeccionar las capas y el haz.",
+        cerca: "🗼 <strong>Lighthouse</strong> — 38 capas de vóxeles con sombreado direccional y haz giratorio."
+      },
+      2: {
+        titulo: "2. Mirador del Viento",
+        desc: "Junto a la baranda con vista abierta.",
+        coords: "-42.1450,-73.4800",
+        lejos: "🎈 Globo detectado en el cielo del marcador. Acércate para verlo en detalle.",
+        cerca: "🎈 <strong>Hot Air Balloon</strong> — Canasta de mimbre, tensores y envolvente a franjas en capas."
+      },
+      3: {
+        titulo: "3. Sendero del Tronco Viejo (Quemchi)",
+        desc: "Marcador pegado en VERTICAL sobre el tronco del sendero.",
+        coords: "-42.1480,-73.4710",
+        lejos: "🪵 Se escucha un golpeteo en la madera... Acércate al tronco para verlo.",
+        cerca: "🪶 <strong>Carpintero de Cabeza Roja</strong> — Posado sobre la corteza con su cresta escarlata."
+      }
+    };
+
+    let lugarActual = 1;
+    let objetoRenderizado = null;
+    let hazInicializado = false;
+
+    function seleccionarLugar(id) {
+      lugarActual = id;
+      document.querySelectorAll('.pin').forEach((p, idx) => {
+        p.classList.toggle('activo', idx + 1 === id);
+      });
+      document.getElementById('lugar-titulo').textContent = lugares[id].titulo;
+      document.getElementById('lugar-desc').textContent = lugares[id].desc;
+      document.getElementById('link-maps').href = `https://www.google.com/maps/search/?api=1&query=${lugares[id].coords}`;
+    }
+
+    function hexToRgba(hex, alpha = 255) {
+      const clean = hex.replace('#', '');
+      return [
+        parseInt(clean.substring(0, 2), 16),
+        parseInt(clean.substring(2, 4), 16),
+        parseInt(clean.substring(4, 6), 16),
+        alpha
+      ];
+    }
+
+    const PALETTE = {
+      1: { top: hexToRgba('#FFFFFF'), mid: hexToRgba('#E4E4E7'), dark: hexToRgba('#A1A1AA') },
+      2: { top: hexToRgba('#EF4444'), mid: hexToRgba('#DC2626'), dark: hexToRgba('#991B1B') },
+      3: { top: hexToRgba('#3F3F46'), mid: hexToRgba('#27272A'), dark: hexToRgba('#18181B') },
+      4: { top: hexToRgba('#A8A29E'), mid: hexToRgba('#78716C'), dark: hexToRgba('#57534E') },
+      5: { top: hexToRgba('#D6D3D1'), mid: hexToRgba('#A8A29E'), dark: hexToRgba('#78716C') },
+      6: { top: hexToRgba('#FDE047'), mid: hexToRgba('#FACC15'), dark: hexToRgba('#CA8A04') },
+      7: { top: hexToRgba('#FEF08A'), mid: hexToRgba('#FDE047'), dark: hexToRgba('#EAB308') },
+      8: { top: hexToRgba('#38BDF8'), mid: hexToRgba('#0284C7'), dark: hexToRgba('#0369A1') },
+      9: { top: hexToRgba('#92400E'), mid: hexToRgba('#78350F'), dark: hexToRgba('#451A03') },
+      10: { top: hexToRgba('#D97706'), mid: hexToRgba('#B45309'), dark: hexToRgba('#78350F') }
+    };
+
+    function hash3(x, y, z) {
+      let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0;
+      h = ((h ^ (h >> 13)) * 1274126177) | 0;
+      return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+    }
+
+    class VoxelModel {
+      constructor(sx, sy, sz) {
+        this.sx = sx; this.sy = sy; this.sz = sz;
+        this.data = new Uint8Array(sx * sy * sz);
+      }
+      idx(x, y, z) { return (z * this.sy + y) * this.sx + x; }
+      inBounds(x, y, z) { return x >= 0 && x < this.sx && y >= 0 && y < this.sy && z >= 0 && z < this.sz; }
+      get(x, y, z) {
+        const ix = Math.round(x), iy = Math.round(y), iz = Math.round(z);
+        return this.inBounds(ix, iy, iz) ? this.data[this.idx(ix, iy, iz)] : 0;
+      }
+      set(x, y, z, color) {
+        const ix = Math.round(x), iy = Math.round(y), iz = Math.round(z);
+        if (this.inBounds(ix, iy, iz)) this.data[this.idx(ix, iy, iz)] = color;
+        return this;
+      }
+      box(x0, y0, z0, x1, y1, z1, color) {
+        for (let z = Math.max(0, Math.floor(Math.min(z0, z1))); z <= Math.min(this.sz - 1, Math.ceil(Math.max(z0, z1))); z++) {
+          for (let y = Math.max(0, Math.floor(Math.min(y0, y1))); y <= Math.min(this.sy - 1, Math.ceil(Math.max(y0, y1))); y++) {
+            for (let x = Math.max(0, Math.floor(Math.min(x0, x1))); x <= Math.min(this.sx - 1, Math.ceil(Math.max(x0, x1))); x++) {
+              this.data[this.idx(x, y, z)] = color;
+            }
+          }
+        }
+        return this;
+      }
+      cylinder(cx, cy, z0, z1, rBottom, rTop, color) {
+        const minZ = Math.max(0, Math.floor(Math.min(z0, z1)));
+        const maxZ = Math.min(this.sz - 1, Math.ceil(Math.max(z0, z1)));
+        const spanZ = Math.max(1, maxZ - minZ);
+        for (let z = minZ; z <= maxZ; z++) {
+          const r = rBottom + (rTop - rBottom) * ((z - minZ) / spanZ);
+          const r2 = r * r, bound = Math.ceil(r + 1);
+          for (let dy = -bound; dy <= bound; dy++) {
+            for (let dx = -bound; dx <= bound; dx++) {
+              if (dx * dx + dy * dy <= r2) this.set(cx + dx, cy + dy, z, color);
+            }
+          }
+        }
+        return this;
+      }
+      cone(cx, cy, z0, z1, rBase, color) {
+        return this.cylinder(cx, cy, z0, z1, rBase, 0.2, color);
+      }
+      sphere(cx, cy, cz, rx, ry, rz, color) {
+        const bx = Math.ceil(rx + 1), by = Math.ceil(ry + 1), bz = Math.ceil(rz + 1);
+        for (let dz = -bz; dz <= bz; dz++) {
+          for (let dy = -by; dy <= by; dy++) {
+            for (let dx = -bx; dx <= bx; dx++) {
+              const nx = dx / rx, ny = dy / ry, nz = dz / rz;
+              if (nx * nx + ny * ny + nz * nz <= 1.0) this.set(cx + dx, cy + dy, cz + dz, color);
+            }
+          }
+        }
+        return this;
+      }
+      torus(cx, cy, cz, majorR, minorR, color) {
+        const bound = Math.ceil(majorR + minorR + 1), bZ = Math.ceil(minorR + 1);
+        for (let dz = -bZ; dz <= bZ; dz++) {
+          for (let dy = -bound; dy <= bound; dy++) {
+            for (let dx = -bound; dx <= bound; dx++) {
+              const radial = Math.sqrt(dx * dx + dy * dy) - majorR;
+              if (radial * radial + dz * dz <= minorR * minorR) this.set(cx + dx, cy + dy, cz + dz, color);
+            }
+          }
+        }
+        return this;
+      }
+      carve(predicate) {
+        for (let z = 0; z < this.sz; z++) {
+          for (let y = 0; y < this.sy; y++) {
+            for (let x = 0; x < this.sx; x++) {
+              if (this.get(x, y, z) !== 0 && predicate(x, y, z)) this.set(x, y, z, 0);
+            }
+          }
+        }
+        return this;
+      }
+      dither(targetColor, altColor, probability = 0.28) {
+        for (let z = 0; z < this.sz; z++) {
+          for (let y = 0; y < this.sy; y++) {
+            for (let x = 0; x < this.sx; x++) {
+              if (this.get(x, y, z) === targetColor && hash3(x, y, z) < probability) {
+                this.set(x, y, z, altColor);
+              }
+            }
+          }
+        }
+        return this;
+      }
+      sliceToCanvas(z) {
+        const c = document.createElement('canvas');
+        c.width = this.sx;
+        c.height = this.sy;
+        const ctx = c.getContext('2d');
+        const img = ctx.createImageData(this.sx, this.sy);
+        for (let y = 0; y < this.sy; y++) {
+          for (let x = 0; x < this.sx; x++) {
+            const colorIdx = this.get(x, y, z);
+            if (!colorIdx) continue;
+            const shade = PALETTE[colorIdx] || PALETTE[1];
+            const topOpen = this.get(x, y, z + 1) === 0;
+            const sunSide = this.get(x - 1, y, z) === 0 || this.get(x, y - 1, z) === 0;
+            const shadowSide = this.get(x + 1, y, z) === 0 || this.get(x, y + 1, z) === 0;
+            let rgba = shade.mid;
+            if (topOpen) rgba = shade.top;
+            else if (shadowSide && !sunSide) rgba = shade.dark;
+            const p = (y * this.sx + x) * 4;
+            img.data[p] = rgba[0]; img.data[p + 1] = rgba[1]; img.data[p + 2] = rgba[2]; img.data[p + 3] = rgba[3];
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        return c;
+      }
+    }
+
+    function crearModeloFaro() {
+      const m = new VoxelModel(34, 34, 38);
+      const cx = 16.5, cy = 16.5;
+
+      m.cylinder(cx, cy, 0, 3, 13.5, 11.5, 4);
+      m.cylinder(cx - 3, cy + 2, 0, 5, 8.5, 6.5, 4);
+      m.cylinder(cx + 4, cy - 2, 0, 4, 7.5, 5.5, 5);
+      m.dither(4, 5, 0.28);
+
+      for (let z = 4; z <= 26; z++) {
+        const r = 7.4 - ((z - 4) / 22) * 2.4;
+        const band = Math.floor((z - 4) / 4) % 2 === 0 ? 1 : 2;
+        m.cylinder(cx, cy, z, z, r, r, band);
+      }
+
+      m.box(15, 22, 5, 18, 25, 9, 3);
+      m.box(16, 10, 13, 17, 12, 15, 3);
+      m.box(21, 16, 19, 23, 17, 21, 3);
+      m.cylinder(cx, cy, 27, 28, 6.6, 6.6, 3);
+      m.torus(cx, cy, 29, 6.0, 0.8, 3);
+      m.cylinder(cx, cy, 29, 33, 3.8, 3.8, 7);
+      m.box(13, 13, 29, 13, 13, 33, 3);
+      m.box(20, 13, 29, 20, 13, 33, 3);
+      m.box(13, 20, 29, 13, 20, 33, 3);
+      m.box(20, 20, 29, 20, 20, 33, 3);
+      m.cone(cx, cy, 34, 37, 4.8, 2);
+      m.set(16, 16, 37, 7);
+      return m;
+    }
+
+    function crearModeloGlobo() {
+      const m = new VoxelModel(32, 32, 38);
+      const cx = 15.5, cy = 15.5;
+
+      m.box(12, 12, 1, 19, 19, 6, 10);
+      m.carve((x, y, z) => x >= 13 && x <= 18 && y >= 13 && y <= 18 && z >= 3 && z <= 6);
+      m.dither(10, 9, 0.25);
+
+      for (const [rx, ry] of [[12, 12], [19, 12], [12, 19], [19, 19]]) {
+        m.box(rx, ry, 7, rx, ry, 13, 3);
+      }
+
+      for (let z = 13; z <= 36; z++) {
+        const t = (z - 13) / 23;
+        const radius = t < 0.55
+          ? 4.2 + (t / 0.55) * 9.3
+          : Math.cos(((t - 0.55) / 0.45) * (Math.PI / 2)) * 13.5;
+
+        const r2 = radius * radius;
+        const bound = Math.ceil(radius + 1);
+        for (let dy = -bound; dy <= bound; dy++) {
+          for (let dx = -bound; dx <= bound; dx++) {
+            const d2 = dx * dx + dy * dy;
+            if (d2 <= r2 && (z > 16 || d2 >= (radius - 1.8) * (radius - 1.8))) {
+              const angle = Math.atan2(dy, dx) + Math.PI;
+              const gore = Math.floor((angle / (Math.PI * 2)) * 8) % 4;
+              const color = [2, 1, 6, 8][gore];
+              m.set(cx + dx, cy + dy, z, color);
+            }
+          }
+        }
+      }
+
+      m.cylinder(cx, cy, 36, 37, 3.5, 2.0, 2);
+      return m;
+    }
+
+    // ===== NUEVO CARPINTERO (marcador VERTICAL) =====
+    // Ejes: x = ancho, y = hacia abajo por el tronco, z = hacia la cámara.
+    function pintarVoxeles(m, fn) {
+      for (let z = 0; z < m.sz; z++)
+        for (let y = 0; y < m.sy; y++)
+          for (let x = 0; x < m.sx; x++) {
+            const c = m.get(x, y, z);
+            if (!c) continue;
+            const n = fn(x, y, z, c);
+            if (n) m.set(x, y, z, n);
+          }
+    }
+
+    // Tronco + cuerpo + cola + patas (parte quieta)
+    function crearModeloCarpintero() {
+      const m = new VoxelModel(32, 32, 22);
+
+      // Corteza: base oscura + crestas claras con grietas, y el agujero del picoteo
+      m.box(0, 0, 0, 31, 31, 3, 9);
+      for (const [a, b] of [[2, 7], [10, 15], [18, 23], [26, 30]]) m.box(a, 0, 4, b, 31, 5, 10);
+      m.carve((x, y, z) => z >= 4 && Math.sin(y * 0.8 + x * 1.7) > 0.82);
+      m.carve((x, y, z) => z >= 4 && x >= 14 && x <= 17 && y >= 9 && y <= 12);
+      m.box(14, 9, 3, 17, 12, 3, 3);
+
+      // Cuerpo negro (visto por la espalda) con flancos, rabadilla y alas blancas
+      m.sphere(16, 21, 10, 5, 7.5, 3.6, 3);
+      pintarVoxeles(m, (x, y, z, c) => c === 3 && ((Math.abs(x - 15.5) >= 4 && z <= 10 && y <= 25) || y >= 26) ? 1 : 0);
+      pintarVoxeles(m, (x, y, z, c) => c === 3 && y >= 19 && y <= 23 && z >= 11 && Math.abs(x - 15.5) >= 1.5 ? 1 : 0);
+
+      // Cola rígida apoyada en la corteza
+      m.box(14, 27, 6, 17, 31, 8, 3);
+
+      // Garras aferradas al tronco
+      for (const y of [16, 20]) { m.box(11, y, 6, 12, y + 1, 8, 4); m.box(19, y, 6, 20, y + 1, 8, 4); }
+      return m;
+    }
+
+    // Cabeza roja con pico (pila aparte, se anima)
+    function crearModeloCabeza() {
+      const m = new VoxelModel(32, 32, 22);
+      m.sphere(15.5, 11.5, 11, 4.3, 4.1, 3.8, 2);   // cabeza escarlata
+      m.sphere(15.5, 14.5, 10.5, 3.2, 2.6, 3, 2);   // cuello rojo
+      m.box(15, 10, 4, 16, 11, 7, 4);               // pico: la punta entra en el agujero
+      m.set(12, 11, 12, 3); m.set(19, 11, 12, 3);   // ojos
+      return m;
+    }
+
+    // Astillas de corteza que saltan en cada golpe
+    let virutasCarpintero = [];
+    function anadirVirutas(container) {
+      virutasCarpintero = [];
+      for (let i = 0; i < 5; i++) {
+        const v = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.035),
+          new THREE.MeshBasicMaterial({ color: i % 2 ? 0xb45309 : 0x78350f }));
+        v.visible = false;
+        container.object3D.add(v);
+        virutasCarpintero.push(v);
+      }
+    }
+
+    // Animación de picoteo: 3 golpes rápidos, pausa y vuelta a empezar
+    AFRAME.registerComponent('picoteo', {
+      tick: function (time) {
+        const T = 2.4, tc = (time / 1000) % T;
+        let pull; // 0 = pico clavado, 1 = cabeza echada atrás
+        if (tc < 0.9) {
+          const p = (tc % 0.3) / 0.3;
+          pull = p < 0.75 ? Math.sin(p / 0.75 * Math.PI / 2) : 1 - Math.pow((p - 0.75) / 0.25, 2);
+        } else if (tc > T - 0.2) {
+          pull = 0.55 * (T - tc) / 0.2;
+        } else {
+          pull = 0.55 * Math.min(1, (tc - 0.9) / 0.25);
+        }
+        const o = this.el.object3D;
+        o.position.y = 0.002 + pull * 0.108;
+        o.rotation.y = tc >= 0.9 ? Math.sin((tc - 0.9) / (T - 0.9) * Math.PI * 2) * 0.07 : 0;
+
+        // Astillas justo después de cada impacto
+        const s = tc % 0.3, activo = tc < 1.2;
+        virutasCarpintero.forEach((v, i) => {
+          v.visible = activo;
+          if (!activo) return;
+          v.position.set((i - 2) * 0.35 * s, 0.22 + (0.4 + 0.1 * (i % 2)) * s, -0.211 - 0.12 * s + 0.6 * s * s);
+          v.scale.setScalar(Math.max(0.01, 1 - s / 0.35));
+        });
+      }
+    });
+
+    function asegurarHazFaro() {
+      if (hazInicializado) return;
+      hazInicializado = true;
+
+      const hazEntity = document.getElementById('haz-faro');
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.38,
+        side: THREE.DoubleSide
+      });
+      const beamGeom = new THREE.PlaneGeometry(2.1, 0.18);
+      const beamMesh = new THREE.Mesh(beamGeom, beamMat);
+      beamMesh.rotation.x = -Math.PI / 2;
+      hazEntity.object3D.add(beamMesh);
+      hazEntity.setAttribute('animation', 'property: rotation; to: 0 360 0; loop: true; dur: 4000; easing: linear');
+    }
+
+    function llenarContenedorConModelo(containerId, modelo, sliceStep) {
+      const container = document.getElementById(containerId);
+      while (container.object3D.children.length > 0) {
+        container.object3D.remove(container.object3D.children[0]);
+      }
+
+      for (let z = 0; z < modelo.sz; z++) {
+        const sliceCanvas = modelo.sliceToCanvas(z);
+        const tex = new THREE.CanvasTexture(sliceCanvas);
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+
+        const geom = new THREE.PlaneGeometry(1.35, 1.35);
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.4,
+          side: THREE.DoubleSide
+        });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = z * sliceStep;
+        container.object3D.add(mesh);
+      }
+    }
+
+    function renderizarObjetoSeleccionado() {
+      asegurarHazFaro();
+      const hazEntity = document.getElementById('haz-faro');
+      const stackHorizontal = document.getElementById('stack-objeto');
+      const stackCarpintero = document.getElementById('stack-carpintero');
+      const stackCabeza = document.getElementById('stack-cabeza');
+
+      const esCarpintero = lugarActual === 3;
+      hazEntity.setAttribute('visible', lugarActual === 1);
+      stackHorizontal.setAttribute('visible', !esCarpintero);
+      stackCarpintero.setAttribute('visible', esCarpintero);
+      stackCabeza.setAttribute('visible', esCarpintero);
+
+      if (objetoRenderizado === lugarActual) return;
+      objetoRenderizado = lugarActual;
+
+      if (esCarpintero) {
+        llenarContenedorConModelo('stack-carpintero', crearModeloCarpintero(), 0.036);
+        llenarContenedorConModelo('stack-cabeza', crearModeloCabeza(), 0.036);
+        anadirVirutas(stackCarpintero);
+      } else {
+        const modelo = lugarActual === 1 ? crearModeloFaro() : crearModeloGlobo();
+        llenarContenedorConModelo('stack-objeto', modelo, 0.032);
+      }
+    }
+
+    AFRAME.registerComponent('detector-distancia', {
+      init: function () {
+        this.posMarcador = new THREE.Vector3();
+        this.posCamara = new THREE.Vector3();
+      },
+      tick: function () {
+        const marker = this.el.object3D;
+        const tarjeta = document.getElementById('tarjeta-historia');
+        const hudDist = document.getElementById('estado-distancia');
+
+        if (!marker.visible) {
+          hudDist.textContent = "Apunta al marcador Hiro...";
+          return;
+        }
+
+        marker.getWorldPosition(this.posMarcador);
+        this.el.sceneEl.camera.getWorldPosition(this.posCamara);
+
+        const unidades = this.posMarcador.distanceTo(this.posCamara);
+        const distanciaCm = Math.round(unidades * 10);
+        hudDist.textContent = `📏 Distancia aprox: ${distanciaCm} cm`;
+
+        if (distanciaCm <= 45) {
+          tarjeta.innerHTML = lugares[lugarActual].cerca;
+        } else {
+          tarjeta.innerHTML = lugares[lugarActual].lejos;
+        }
+      }
+    });
+
+    function iniciarAR() {
+      document.getElementById('vista-mapa').style.display = 'none';
+      document.getElementById('hud-ar').style.display = 'flex';
+      setTimeout(renderizarObjetoSeleccionado, 100);
+    }
+
+    function volverMapa() {
+      document.getElementById('hud-ar').style.display = 'none';
+      document.getElementById('vista-mapa').style.display = 'flex';
+    }
+  </script>
+</body>
+</html>
